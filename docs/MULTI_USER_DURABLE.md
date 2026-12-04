@@ -14,7 +14,7 @@
 - 使用 `pi-durable` 为 Web 多用户服务提供独立会话并发、持久执行和崩溃恢复；
 - 使用 Better Auth + PostgreSQL 提供账号、personal tenant 和资源所有权；
 - 让模型配置、L2/L3、频道、工作区和后台任务按 tenant 隔离；
-- 为后续静态 sharded-worker 部署保留单 owner 存储边界。
+- 为后续 sharded-worker 部署保留单 owner 存储边界。
 
 ## 2. 两种运行时
 
@@ -41,7 +41,7 @@ Better Auth session 或独立 bearer-token ownership 校验
         ▼
 Personal tenant + PostgreSQL resource ownership
         │
-        ├── 可选静态 tenant-owner 转发
+        ├── 可选 tenant-owner 转发（静态 map 或 PG worker 注册表）
         ▼
 Tenant-scoped Durable catalog / workspace / config / memory
         │
@@ -131,7 +131,31 @@ INNO_DURABLE_SHARD_URLS='{"worker-a":"http://worker-a:3000","worker-b":"http://w
 # INNO_DURABLE_SHARD_IDS=a,b,c           # 或者显式 peers 列表
 ```
 
-不得让多个进程 active-active 共用 SQLite/JSONL/NFS 数据根。当前没有自动 failover、动态服务发现或有序跨 owner 迁移。
+或者使用 PostgreSQL worker 注册表（`worker_registry` 表，migration 21）支持动态副本——
+worker 启动自注册、心跳续租（默认 5s 心跳 / 15s 租约）、优雅停机先 `draining`
+停止领新租户再删行，死亡 worker 随租约过期自动剔除；成员变更经
+`LISTEN/NOTIFY` 亚秒级收敛，TTL 轮询兜底：
+
+```bash
+INNO_DURABLE_SHARD_REGISTRY=1            # 与 INNO_DURABLE_SHARD_URLS 互斥
+INNO_DURABLE_SHARD_ID=worker-a           # 未配置时回退 HOSTNAME
+INNO_WORKER_ENDPOINT=http://worker-a:3000   # 缺省用 URL_TEMPLATE 按本地 id 展开，再退化为 http://<hostname>:<port>
+# INNO_WORKER_HEARTBEAT_MS=5000 / INNO_WORKER_LEASE_TTL_MS=15000 / INNO_WORKER_DRAIN_MS=2000
+```
+
+compose 下可直接用 `deploy/docker-compose.registry.yml` 叠加文件起多 worker
+（每 worker 显式网络别名，`inno-workers` 轮询入口别名）。
+
+两种模式的租户→worker 分配都使用 Rendezvous（最高随机权值）哈希：成员增加
+时仅 ~1/N 租户迁移，成员减少时只有死者名下的租户迁移。注册表只做成员发现
+与地址解析——**所有权权威仍是 per-session advisory lock**；成员不一致窗口内
+同一租户可能暂时路由到不同目标，由 fencing 兜底防双 owner。同一 worker_id
+被两个进程使用（滚动更新重叠或误配）时按 instance_id 检测、记 error 日志并
+自愈重注册。设计与语义详表见 [WORKER_REGISTRY_DESIGN.md](./WORKER_REGISTRY_DESIGN.md)。
+
+不得让多个进程 active-active 共用 SQLite/JSONL/NFS 数据根。当前没有自动 failover
+之外的编排：注册表让副本可以动态加入/退出，但跨 owner 迁移仍是接管式的
+（有恢复成本），扩缩容应作为低频有计划操作。
 
 ## 7. 崩溃恢复与副作用语义
 

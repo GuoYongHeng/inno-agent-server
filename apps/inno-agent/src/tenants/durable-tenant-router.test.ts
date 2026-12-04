@@ -4,6 +4,7 @@ import {
 	forwardDurableTenantRequest,
 	readDurableShardConfig,
 	selectDurableShard,
+	staticDurableShardConfig,
 	type DurableShardConfig,
 } from "./durable-tenant-router.js";
 
@@ -24,8 +25,10 @@ async function listen(server: Server): Promise<string> {
 }
 
 function shardConfig(localShardId: string, workerA: string, workerB: string): DurableShardConfig {
-	return { localShardId, targets: { "worker-a": workerA, "worker-b": workerB } };
+	return staticDurableShardConfig(localShardId, { "worker-a": workerA, "worker-b": workerB });
 }
+
+const SHARD_IDS = ["worker-a", "worker-b"];
 
 describe("durable tenant router", () => {
 	it("is disabled without explicit shard configuration and requires id plus url", () => {
@@ -57,14 +60,14 @@ describe("durable tenant router", () => {
 		expect(readDurableShardConfig({ HOSTNAME: "inno-agent-1" })).toBeNull();
 	});
 
-	it("expands a shard URL template over a peer list or StatefulSet ordinals", () => {
+	it("expands a shard URL template over a peer list or StatefulSet ordinals", async () => {
 		const authEnv = { HOSTNAME: "inno-0" };
 		const byIds = readDurableShardConfig({
 			...authEnv,
 			INNO_DURABLE_SHARD_URL_TEMPLATE: "http://{id}.inno-headless:3000",
 			INNO_DURABLE_SHARD_IDS: "inno-0, inno-1",
 		});
-		expect(byIds?.targets).toEqual({
+		expect(byIds && (await byIds.getMembers()).endpoints).toEqual({
 			"inno-0": "http://inno-0.inno-headless:3000",
 			"inno-1": "http://inno-1.inno-headless:3000",
 		});
@@ -73,7 +76,7 @@ describe("durable tenant router", () => {
 			INNO_DURABLE_SHARD_URL_TEMPLATE: "http://{id}.inno-headless:3000",
 			INNO_DURABLE_SHARD_PREFIX: "inno", INNO_DURABLE_SHARD_COUNT: "3",
 		});
-		expect(Object.keys(byOrdinals?.targets ?? {})).toEqual(["inno-0", "inno-1", "inno-2"]);
+		expect(Object.keys(byOrdinals ? (await byOrdinals.getMembers()).endpoints : {})).toEqual(["inno-0", "inno-1", "inno-2"]);
 		expect(() => readDurableShardConfig({
 			...authEnv,
 			INNO_DURABLE_SHARD_URL_TEMPLATE: "http://fixed:3000",
@@ -92,13 +95,30 @@ describe("durable tenant router", () => {
 		})).toThrow(/missing from/);
 	});
 
-	it("selects a stable sorted shard from the verified tenant ID", () => {
-		const config = shardConfig("worker-a", "http://a.local", "http://b.local");
-		const reversed = { ...config, targets: { "worker-b": "http://b.local", "worker-a": "http://a.local" } };
+	it("selects a stable shard regardless of member ordering (rendezvous)", () => {
 		const assignments = Array.from({ length: 40 }, (_, index) => `tenant-${index}`);
-		expect(assignments.map((tenantId) => selectDurableShard(tenantId, config)))
-			.toEqual(assignments.map((tenantId) => selectDurableShard(tenantId, reversed)));
-		expect(new Set(assignments.map((tenantId) => selectDurableShard(tenantId, config)))).toEqual(new Set(["worker-a", "worker-b"]));
+		expect(assignments.map((tenantId) => selectDurableShard(tenantId, SHARD_IDS)))
+			.toEqual(assignments.map((tenantId) => selectDurableShard(tenantId, [...SHARD_IDS].reverse())));
+		expect(new Set(assignments.map((tenantId) => selectDurableShard(tenantId, SHARD_IDS)))).toEqual(new Set(["worker-a", "worker-b"]));
+	});
+
+	it("remaps only a minority of tenants when a member joins (rendezvous)", () => {
+		const tenants = Array.from({ length: 200 }, (_, index) => `tenant-${index}`);
+		const before = tenants.map((tenantId) => selectDurableShard(tenantId, SHARD_IDS));
+		const after = tenants.map((tenantId) => selectDurableShard(tenantId, [...SHARD_IDS, "worker-c"]));
+		const unchanged = before.filter((shard, index) => shard === after[index] || after[index] !== "worker-c").length;
+		const movedToC = after.filter((shard, index) => shard === "worker-c" && before[index] !== "worker-c").length;
+		// No tenant lands on a different existing member: moves only go to the newcomer.
+		for (let index = 0; index < tenants.length; index++) {
+			if (after[index] !== "worker-c") expect(after[index]).toBe(before[index]);
+		}
+		expect(movedToC).toBeGreaterThan(0);
+		expect(unchanged).toBeGreaterThan(tenants.length / 2);
+		// Removing a member remaps only its own tenants.
+		const shrunk = tenants.map((tenantId) => selectDurableShard(tenantId, ["worker-a"]));
+		for (let index = 0; index < tenants.length; index++) {
+			if (before[index] === "worker-a") expect(shrunk[index]).toBe("worker-a");
+		}
 	});
 
 	it("forwards the untouched body and cookie to the verified tenant owner", async () => {
@@ -120,7 +140,7 @@ describe("durable tenant router", () => {
 		});
 		const ownerOrigin = await listen(owner);
 		const tenantId = Array.from({ length: 100 }, (_, index) => `tenant-${index}`)
-			.find((id) => selectDurableShard(id, shardConfig("worker-a", "http://a.local", "http://b.local")) === "worker-b")!;
+			.find((id) => selectDurableShard(id, SHARD_IDS) === "worker-b")!;
 		let sourceOrigin = "";
 		const source = createServer((req, res) => {
 			void forwardDurableTenantRequest(req, res, {
@@ -155,7 +175,7 @@ describe("durable tenant router", () => {
 		tenantId: string, resolveOwner?: (sessionId: string) => Promise<string | { owner: string | null; affinity?: string | null } | null>): Promise<string> {
 		const tenant = { tenantId, userId: "verified-user", role: "owner" as const };
 		const source = createServer((req, res) => {
-			void forwardDurableTenantRequest(req, res, tenant, { localShardId, targets }, resolveOwner)
+			void forwardDurableTenantRequest(req, res, tenant, staticDurableShardConfig(localShardId, targets), resolveOwner)
 				.then(async (routedReq) => {
 					if (!routedReq) return;
 					let body = "";
@@ -172,9 +192,8 @@ describe("durable tenant router", () => {
 
 	/** A tenant id that hashes to `shard` under the two-worker config. */
 	function tenantOn(shard: string, targets: Record<string, string>): string {
-		const config = { localShardId: shard, targets };
 		const id = Array.from({ length: 200 }, (_, index) => `tenant-${index}`)
-			.find((candidate) => selectDurableShard(candidate, config) === shard);
+			.find((candidate) => selectDurableShard(candidate, Object.keys(targets)) === shard);
 		if (!id) throw new Error(`no test tenant hashes to ${shard}`);
 		return id;
 	}

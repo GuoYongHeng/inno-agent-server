@@ -11,7 +11,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { readAuthRuntimeConfig } from "../auth/config.js";
 import { migrateAuthDatabase } from "../auth/migration.js";
 import { startTemporaryPostgres, type TemporaryPostgres } from "../db/test-postgres.js";
-import { selectDurableShard, type DurableShardConfig } from "./durable-tenant-router.js";
+import { selectDurableShard } from "./durable-tenant-router.js";
 import { durableStorageLockKey } from "./store.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -32,7 +32,7 @@ let sidecar: HttpServer;
 let providerOrigin = "";
 let sidecarOrigin = "";
 let publicOrigin = "";
-let shardConfig: DurableShardConfig;
+let shardTargets: Record<string, string> = {};
 const workers: Record<WorkerId, Worker> = {
 	"worker-a": { id: "worker-a", home: "", origin: "", output: "" },
 	"worker-b": { id: "worker-b", home: "", origin: "", output: "" },
@@ -62,7 +62,7 @@ async function startWorker(worker: Worker): Promise<void> {
 			INNO_HOST: "127.0.0.1",
 			INNO_AUTH_MODE: "better-auth",
 			INNO_DURABLE_SHARD_ID: worker.id,
-			INNO_DURABLE_SHARD_URLS: JSON.stringify(shardConfig.targets),
+			INNO_DURABLE_SHARD_URLS: JSON.stringify(shardTargets),
 			INNO_DURABLE_STORAGE_LEASE_MS: "2000",
 			INNO_DURABLE_FORWARD_TIMEOUT_MS: "3000",
 			INNO_OBJECT_STORAGE_PROVIDER: "fs",
@@ -170,10 +170,7 @@ beforeAll(async () => {
 	workers["worker-a"].origin = `http://127.0.0.1:${portA}`;
 	workers["worker-b"].origin = `http://127.0.0.1:${portB}`;
 	publicOrigin = workers["worker-a"].origin;
-	shardConfig = {
-		localShardId: "worker-a",
-		targets: { "worker-a": workers["worker-a"].origin, "worker-b": workers["worker-b"].origin },
-	};
+	shardTargets = { "worker-a": workers["worker-a"].origin, "worker-b": workers["worker-b"].origin };
 	objectStoreDir = await mkdtemp(join(tmpdir(), "inno-objects-"));
 	for (const worker of Object.values(workers)) {
 		worker.home = await mkdtemp(join(tmpdir(), `inno-${worker.id}-`));
@@ -250,7 +247,7 @@ it("routes a verified tenant and its durable stream to one owning worker", async
 	} finally {
 		await pool.end();
 	}
-	const ownerId = selectDurableShard(tenantId, shardConfig) as WorkerId;
+	const ownerId = selectDurableShard(tenantId, Object.keys(shardTargets)) as WorkerId;
 	const nonOwnerId: WorkerId = ownerId === "worker-a" ? "worker-b" : "worker-a";
 	const owner = workers[ownerId];
 	const nonOwner = workers[nonOwnerId];
@@ -446,7 +443,7 @@ it("takes over from a SIGSTOP zombie owner once its lease expires", async () => 
 	} finally {
 		await tenantPool.end();
 	}
-	const ownerId = selectDurableShard(tenantId, shardConfig) as WorkerId;
+	const ownerId = selectDurableShard(tenantId, Object.keys(shardTargets)) as WorkerId;
 	const nonOwnerId: WorkerId = ownerId === "worker-a" ? "worker-b" : "worker-a";
 	const owner = workers[ownerId];
 	const nonOwner = workers[nonOwnerId];
@@ -583,7 +580,7 @@ it("restores a session's workspace files on the takeover worker", async () => {
 	} finally {
 		await tenantPool.end();
 	}
-	const ownerId = selectDurableShard(tenantId, shardConfig) as WorkerId;
+	const ownerId = selectDurableShard(tenantId, Object.keys(shardTargets)) as WorkerId;
 	const nonOwnerId: WorkerId = ownerId === "worker-a" ? "worker-b" : "worker-a";
 	const owner = workers[ownerId];
 	const nonOwner = workers[nonOwnerId];

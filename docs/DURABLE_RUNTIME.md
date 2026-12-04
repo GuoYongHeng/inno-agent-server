@@ -48,27 +48,42 @@ SQLite root:
 - local: `<dataDir>/durable/`
 - authenticated: `<dataDir>/tenants/<verifiedTenantId>/durable/`
 
-### Optional static tenant-owner routing
+### Optional tenant-owner routing across workers
 
-Multiple workers can use independent data roots when every worker is configured
-with the same static shard map and its own local ID:
+Multiple workers can share the fleet when every worker is configured with the
+same membership source and its own local ID — either the static shard map:
 
 ```sh
 INNO_DURABLE_SHARD_ID=worker-a
 INNO_DURABLE_SHARD_URLS='{"worker-a":"http://worker-a:3000","worker-b":"http://worker-b:3000"}'
 ```
 
-Sharding requires Better Auth and `INNO_MULTI_USER_ENABLED=true`. After cookie authentication and personal-tenant
-provisioning, the server hashes the verified tenant ID onto the sorted shard IDs.
-A non-owner forwards the untouched request, including JSON bodies and SSE, to
-that owner before lazy agent bootstrap. The owner authenticates the forwarded
-cookie again. Clients cannot select a tenant or shard through headers.
+or the dynamic PostgreSQL worker registry (`worker_registry` table), where
+workers self-register, heartbeat their lease, drain+deregister on shutdown and
+expire after death — replicas join and leave without a shared static map:
+
+```sh
+INNO_DURABLE_SHARD_REGISTRY=1
+INNO_DURABLE_SHARD_ID=worker-a
+INNO_WORKER_ENDPOINT=http://worker-a:3000
+```
+
+Sharding requires Better Auth. After cookie authentication and personal-tenant
+provisioning, the server hashes the verified tenant ID onto the active worker
+set (Rendezvous / highest-random-weight hashing: joining members remap only
+~1/N of tenants, departing members only their own). A non-owner forwards the
+untouched request, including JSON bodies and SSE, to that owner before lazy
+agent bootstrap. The owner authenticates the forwarded cookie again. Clients
+cannot select a tenant or shard through headers.
 
 This colocates a tenant's catalog, workspaces, configuration, and durable SQLite
-files on one worker. Each worker must have its own RWO data volume; the map does
-not make a shared filesystem active-active safe. It is static routing, not
-dynamic service discovery, ordered migration, failover, or network-partition
-fencing. `/api/auth/*`, `/api/session`, and health checks remain local. The
+files on one worker. Each worker must have its own RWO data volume; the routing
+does not make a shared filesystem active-active safe. It is ownership routing,
+not ordered migration, failover orchestration, or network-partition fencing —
+ownership correctness stays with the per-session PostgreSQL advisory lock no
+matter how membership is discovered, and the registry table is advisory
+membership, never an ownership authority. `/api/auth/*`, `/api/session`, and
+health checks remain local. The
 bearer-authenticated public bridge callback hashes the token into PostgreSQL's
 external-connection ownership key, recovers the verified tenant, and forwards the
 untouched callback to that tenant's owner before local channel bootstrap. The

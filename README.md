@@ -1,6 +1,6 @@
 # Inno Agent Server
 
-> **The multi-user server edition of [Inno Agent](https://github.com/hhyqhh/inno-agent).** It adds Better Auth + PostgreSQL personal tenants, independent Durable session concurrency, crash recovery, tenant-scoped state, and optional static worker routing.
+> **The multi-user server edition of [Inno Agent](https://github.com/hhyqhh/inno-agent).** It adds Better Auth + PostgreSQL personal tenants, independent Durable session concurrency, crash recovery, tenant-scoped state, and optional sharded worker routing (static map or dynamic PostgreSQL worker registry).
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](https://nodejs.org)
@@ -28,7 +28,7 @@ See the [multi-user Durable guide](./docs/MULTI_USER_DURABLE.md) and [runtime co
 ## Features
 
 - 👥 **Multi-user Durable server**
-  - Better Auth + PostgreSQL personal tenants, independent session concurrency, tenant-scoped credentials and storage, crash recovery, SSE replay, and optional static worker routing. [Architecture and limits](./docs/MULTI_USER_DURABLE.md).
+  - Better Auth + PostgreSQL personal tenants, independent session concurrency, tenant-scoped credentials and storage, crash recovery, SSE replay, and optional sharded worker routing with dynamic replicas. [Architecture and limits](./docs/MULTI_USER_DURABLE.md).
 - 🧠 **Two-layer memory**
   - **L2 native wiki** — human-readable, agent-queryable pages with hybrid retrieval (lexical BM25 + knowledge graph), LLM-assisted summarization, and PDF/Office/image ingestion.
   - **L3 session recall** — session history indexed into SQLite (FTS5) with threshold-gated cross-conversation retrieval.
@@ -64,6 +64,8 @@ Open **http://localhost:3000**. See **[QUICKSTART.md](./QUICKSTART.md)** (中文
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d   # serves on :3000, mounts runtime/ and workspace/
+# multi-worker with dynamic replicas (PostgreSQL worker registry):
+# docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.registry.yml up -d
 ```
 
 ## Run Modes
@@ -184,7 +186,7 @@ INNO_OBJECT_STORAGE_SECRET_ACCESS_KEY=... \
 npm run server
 ```
 
-A [`deploy/Dockerfile.backend`](./deploy/Dockerfile.backend) (API), [`deploy/Dockerfile.frontend`](./deploy/Dockerfile.frontend) (nginx + web UI) and [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) are provided as starting points; see [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md) for the full dependency reference. Better Auth + PostgreSQL setup, tenant isolation, and public-account limitations are in [`docs/AUTHENTICATION.md`](./docs/AUTHENTICATION.md). The Durable architecture, static worker routing, verification results, and single-owner deployment boundary are in [`docs/MULTI_USER_DURABLE.md`](./docs/MULTI_USER_DURABLE.md).
+A [`deploy/Dockerfile.backend`](./deploy/Dockerfile.backend) (API), [`deploy/Dockerfile.frontend`](./deploy/Dockerfile.frontend) (nginx + web UI) and [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) are provided as starting points; see [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md) for the full dependency reference. Better Auth + PostgreSQL setup, tenant isolation, and public-account limitations are in [`docs/AUTHENTICATION.md`](./docs/AUTHENTICATION.md). The Durable architecture, worker routing (static map or the dynamic PG worker registry, see [`docs/WORKER_REGISTRY_DESIGN.md`](./docs/WORKER_REGISTRY_DESIGN.md)), verification results, and single-owner deployment boundary are in [`docs/MULTI_USER_DURABLE.md`](./docs/MULTI_USER_DURABLE.md).
 
 ## Showcase Viewer
 

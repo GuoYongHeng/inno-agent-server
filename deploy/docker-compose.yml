@@ -6,7 +6,10 @@ services:
   # Better Auth + PostgreSQL is the only runtime mode: every API request is
   # tenant-scoped and tenant state lives in postgres-data / minio-data.
   # Keep exactly one replica unless you wire up INNO_DURABLE_SHARD_* worker
-  # routing (see .env.example).
+  # routing (see .env.example) — either the static shard map or the dynamic
+  # PostgreSQL worker registry (INNO_DURABLE_SHARD_REGISTRY=1, which lets
+  # replicas join/leave without a shared static map; the registry needs
+  # per-replica addressable endpoints, see docs/WORKER_REGISTRY_DESIGN.md).
   inno-agent:
     image: inno-agent-backend:latest
     build:
@@ -62,6 +65,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       minio-init:
         condition: service_completed_successfully
     volumes:
@@ -115,7 +120,10 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U inno -d inno"]
+      # -h 127.0.0.1 forces a TCP check: the entrypoint's temporary init server
+      # only listens on the unix socket, and a socket-level pg_isready would
+      # report healthy long before real clients can connect.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U inno -d inno"]
       interval: 2s
       timeout: 2s
       retries: 20
@@ -142,6 +150,35 @@ services:
       interval: 2s
       timeout: 2s
       retries: 20
+
+  # One-shot schema migration: Better Auth tables + the numbered tenant
+  # migrations (including worker_registry). Without it the backend crash-loops
+  # on first boot ("run auth:migrate before starting the server"). Re-runs are
+  # idempotent — pending migrations only — so `up` after an image upgrade
+  # applies whatever the new build ships before workers start.
+  migrate:
+    image: inno-agent-backend:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    working_dir: /app
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+          node apps/inno-agent/dist/auth/migrate.js && exit 0
+          echo "migrate attempt $$attempt failed; retrying in 2s" >&2
+          sleep 2
+        done
+        exit 1
+    environment:
+      DATABASE_URL: postgresql://inno:inno@postgres:5432/inno
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-replace-with-at-least-32-random-characters}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # One-shot bucket bootstrap. Reuses the backend image — its node_modules
   # already carry @aws-sdk/client-s3, so no mc image is needed.

@@ -1,6 +1,6 @@
 # Inno Agent Server
 
-> **[Inno Agent](https://github.com/hhyqhh/inno-agent) 的多用户服务端版本。** 在原项目能力之上，加入 Better Auth + PostgreSQL personal tenant、独立 Durable 会话并发、崩溃恢复、租户级状态和可选静态 worker 路由。
+> **[Inno Agent](https://github.com/hhyqhh/inno-agent) 的多用户服务端版本。** 在原项目能力之上，加入 Better Auth + PostgreSQL personal tenant、独立 Durable 会话并发、崩溃恢复、租户级状态和可选分片 worker 路由（静态 map 或动态 PostgreSQL worker 注册表）。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D22.19.0-brightgreen.svg)](https://nodejs.org)
@@ -25,7 +25,7 @@
 
 ## 功能特性
 
-- 👥 **多用户 Durable 服务**——Better Auth + PostgreSQL personal tenant、独立会话并发、租户级凭证与存储、崩溃恢复、SSE 回放和可选静态 worker 路由。
+- 👥 **多用户 Durable 服务**——Better Auth + PostgreSQL personal tenant、独立会话并发、租户级凭证与存储、崩溃恢复、SSE 回放和可选分片 worker 路由（支持动态副本）。
 
 - 🧠 **两层记忆**
   - **L2 原生 wiki**——人类可读、agent 可查询的页面,混合检索(词法 BM25 + 知识图谱),LLM 辅助摘要,支持 PDF/Office/图片摄入。
@@ -62,6 +62,8 @@ npm run server -- --home ./runtime --workspace ./workspace --port 3000
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d   # 服务端口 3000,挂载 runtime/ 与 workspace/
+# 多 worker 动态副本（PostgreSQL worker 注册表）：
+# docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.registry.yml up -d
 ```
 
 ## 运行模式
@@ -183,7 +185,7 @@ INNO_OBJECT_STORAGE_SECRET_ACCESS_KEY=... \
 npm run server
 ```
 
-提供 [`deploy/Dockerfile.backend`](./deploy/Dockerfile.backend)（后端 API）、[`deploy/Dockerfile.frontend`](./deploy/Dockerfile.frontend)（nginx + 前端）与 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) 作为起点；完整依赖说明见 [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md)。Better Auth + PostgreSQL、租户隔离和公网账号限制见 [`docs/AUTHENTICATION.md`](./docs/AUTHENTICATION.md)；Durable 架构、静态 worker 路由、验收结果和单 owner 部署边界见 [`docs/MULTI_USER_DURABLE.md`](./docs/MULTI_USER_DURABLE.md)。
+提供 [`deploy/Dockerfile.backend`](./deploy/Dockerfile.backend)（后端 API）、[`deploy/Dockerfile.frontend`](./deploy/Dockerfile.frontend)（nginx + 前端）与 [`deploy/docker-compose.yml`](./deploy/docker-compose.yml) 作为起点；完整依赖说明见 [`docs/SYSTEM_DEPENDENCIES.md`](./docs/SYSTEM_DEPENDENCIES.md)。Better Auth + PostgreSQL、租户隔离和公网账号限制见 [`docs/AUTHENTICATION.md`](./docs/AUTHENTICATION.md)；Durable 架构、worker 路由（静态 map 或动态 PG worker 注册表，见 [`docs/WORKER_REGISTRY_DESIGN.md`](./docs/WORKER_REGISTRY_DESIGN.md)）、验收结果和单 owner 部署边界见 [`docs/MULTI_USER_DURABLE.md`](./docs/MULTI_USER_DURABLE.md)。
 
 ## 使用案例与文档
 

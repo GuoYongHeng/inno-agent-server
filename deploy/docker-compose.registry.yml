@@ -1,0 +1,103 @@
+# Dynamic-replica overlay for deploy/docker-compose.yml: backend workers using
+# the PostgreSQL worker registry instead of a static shard map.
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.registry.yml up -d
+#
+# Membership is self-organising: workers register into worker_registry on boot,
+# heartbeat their lease, and drain+deregister on shutdown — scaling out means
+# copying worker-b to a worker-c (bumping the id) or removing one; no shared
+# map has to be edited and the fleet restarted. See
+# docs/WORKER_REGISTRY_DESIGN.md.
+#
+# Compose-specific constraint the registry cannot solve for you: scaled
+# replicas of ONE service are not individually addressable (the service name
+# round-robins, HOSTNAME is the short container id). Workers therefore carry an
+# explicit per-worker network alias matching INNO_WORKER_ENDPOINT, and every
+# worker additionally shares the `inno-workers` round-robin ingress alias.
+name: inno-agent
+
+# Environment block shared by every worker: the base service's env plus the
+# registry settings. (Compose merges service definitions key-by-key, so the
+# per-worker override below only needs the differing keys.)
+x-worker-env: &worker-env
+  INNO_DURABLE_SHARD_REGISTRY: "1"
+  # Shared secret authenticating worker-to-worker internal prompt forwarding
+  # (scheduler jobs / channel inbound landing off-owner). Change for real deployments.
+  INNO_WORKER_TOKEN: ${INNO_WORKER_TOKEN:-replace-with-a-shared-worker-secret}
+
+services:
+  # The base file's single backend becomes worker-a: same image, config and
+  # healthcheck, plus registry membership and its own addressable alias.
+  inno-agent:
+    hostname: worker-a
+    environment:
+      <<: *worker-env
+      INNO_DURABLE_SHARD_ID: worker-a
+      INNO_WORKER_ENDPOINT: http://worker-a:3000
+    networks:
+      default:
+        aliases:
+          - inno-workers
+          - worker-a
+
+  worker-b:
+    image: inno-agent-backend:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    hostname: worker-b
+    restart: unless-stopped
+    expose:
+      - "3000"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      INNO_CONFIG_DIR: /etc/inno-agent
+      INNO_PORT: 3000
+      INNO_HOST: 0.0.0.0
+      INNO_EXEC_BACKEND: local
+      DATABASE_URL: postgresql://inno:inno@postgres:5432/inno
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-replace-with-at-least-32-random-characters}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      INNO_OBJECT_STORAGE_PROVIDER: s3
+      INNO_OBJECT_STORAGE_ENDPOINT: http://minio:9000
+      INNO_OBJECT_STORAGE_PUBLIC_ENDPOINT: ${INNO_OBJECT_STORAGE_PUBLIC_ENDPOINT:-http://localhost:9000}
+      INNO_OBJECT_STORAGE_REGION: us-east-1
+      INNO_OBJECT_STORAGE_BUCKET: inno
+      INNO_OBJECT_STORAGE_ACCESS_KEY_ID: inno
+      INNO_OBJECT_STORAGE_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-inno-minio-secret-change-me}
+      INNO_OBJECT_STORAGE_FORCE_PATH_STYLE: "true"
+      INNO_HUB_PROXY: ${INNO_HUB_PROXY:-}
+      <<: *worker-env
+      INNO_DURABLE_SHARD_ID: worker-b
+      INNO_WORKER_ENDPOINT: http://worker-b:3000
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    volumes:
+      - inno-agent-config:/etc/inno-agent
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    networks:
+      default:
+        aliases:
+          - inno-workers
+          - worker-b
+
+  # The frontend nginx proxies to the round-robin ingress alias; any worker
+  # answers or forwards to the right owner. DNS round-robin is uncaring about
+  # load — production deployments should put a real load balancer in front.
+  frontend:
+    environment:
+      BACKEND_URL: http://inno-workers:3000

@@ -606,6 +606,22 @@ CREATE TABLE IF NOT EXISTS platform_config (
 	{ version: 20, name: "drop_platform_config", sql: `
 DROP TABLE IF EXISTS platform_config;
 ` },
+	// Dynamic worker membership for durable sharding (registry mode). Rows are
+	// ephemeral: workers register on boot, heartbeat their lease, drain and
+	// delete themselves on graceful shutdown; dead workers expire with the
+	// lease. Ownership correctness never depends on this table — the per-session
+	// advisory lock remains the authority — so no foreign keys.
+	{ version: 21, name: "worker_registry", sql: `
+CREATE TABLE IF NOT EXISTS worker_registry (
+	worker_id text PRIMARY KEY,
+	instance_id uuid NOT NULL,
+	endpoint text NOT NULL,
+	state text NOT NULL DEFAULT 'active' CHECK (state IN ('active','draining')),
+	started_at timestamptz NOT NULL DEFAULT now(),
+	last_heartbeat_at timestamptz NOT NULL DEFAULT now(),
+	lease_expires_at timestamptz NOT NULL
+);
+` },
 ];
 
 /** Every migration's SQL in order, for `auth:migrate --print`. */

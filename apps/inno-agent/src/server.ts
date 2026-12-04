@@ -80,7 +80,8 @@ import { assertSignUpAllowed, isPublicApiRequest, isTrustedOrigin, requireSessio
 import { createAuthRuntime } from "./auth/runtime.js";
 import { createBackgroundRequest, requireRequestTenant, setRequestTenant } from "./tenants/http.js";
 import type { TenantContext } from "./tenants/store.js";
-import { bufferBody, forwardDurableTenantRequest, readDurableShardConfig, replayBodyRequest } from "./tenants/durable-tenant-router.js";
+import { bufferBody, forwardDurableTenantRequest, readDurableShardConfig, replayBodyRequest, resolveDurableShardId } from "./tenants/durable-tenant-router.js";
+import { WorkerRegistry, WorkerTargetResolver, resolveRegistryShardIdentity } from "./tenants/worker-registry.js";
 import { getCurrentTenant, getCurrentTenantStore, runWithoutTenantContext } from "./tenants/current.js";
 
 // ---------------------------------------------------------------------------
@@ -100,7 +101,6 @@ const parsed = parseRuntimeArgs(process.argv.slice(2));
 const paths = resolveRuntimePaths(parsed.options);
 applyRuntimeEnvironment(paths);
 const authConfig = readAuthRuntimeConfig(process.env);
-const durableShardConfig = readDurableShardConfig(process.env);
 const listenConfig = readListenConfig(process.env);
 const auth = createAuthRuntime(authConfig);
 await auth.checkConnection();
@@ -109,6 +109,28 @@ await auth.checkConnection();
 const port = parsed.options.port
 	?? (process.env.INNO_PORT ? Number.parseInt(process.env.INNO_PORT, 10) : undefined)
 	?? 3000;
+
+// Durable sharding: static env map by default; PostgreSQL worker registry when
+// INNO_DURABLE_SHARD_REGISTRY is set (see docs/WORKER_REGISTRY_DESIGN.md).
+// Registry workers register before listen so they never serve traffic while
+// absent from the membership view.
+const registryIdentity = resolveRegistryShardIdentity(process.env, port, resolveDurableShardId);
+let workerRegistry: WorkerRegistry | null = null;
+let durableShardConfig = registryIdentity ? null : readDurableShardConfig(process.env);
+if (registryIdentity) {
+	workerRegistry = new WorkerRegistry(auth.tenantStore.database, {
+		workerId: registryIdentity.workerId,
+		endpoint: registryIdentity.endpoint,
+		heartbeatMs: registryIdentity.heartbeatMs,
+		leaseTtlMs: registryIdentity.leaseTtlMs,
+	});
+	await workerRegistry.start();
+	const resolver = new WorkerTargetResolver(workerRegistry);
+	durableShardConfig = {
+		localShardId: registryIdentity.workerId,
+		getMembers: () => resolver.getMembers(),
+	};
+}
 
 // Config is loaded on first API request, not at startup.
 let config!: InnoConfig;
@@ -947,7 +969,8 @@ async function forwardJobToOwner(tenant: TenantContext, execution: InternalPromp
 	const hint = await auth.tenantStore.durableSessionRouteHint(tenant, execution.sessionId);
 	const owner = hint.owner ?? hint.affinity;
 	if (!owner || owner === durableShardConfig.localShardId) return null;
-	const base = durableShardConfig.targets[owner];
+	const members = await durableShardConfig.getMembers();
+	const base = members.endpoints[owner];
 	if (!base) return null;
 	try {
 		const response = await fetch(new URL(INTERNAL_PROMPT_PATH, base), {
@@ -1464,6 +1487,10 @@ const gracefulShutdown = createGracefulShutdownHandler({
 	server,
 	exit: (code) => process.exit(code),
 	onClose: async () => {
+		// Deregister first: the worker stops receiving new tenant assignments
+		// (draining) and then disappears from membership before sessions close,
+		// so peers converge on the shrunk member list as early as possible.
+		if (workerRegistry) await workerRegistry.stop(registryIdentity?.drainMs ?? 0);
 		scheduler?.stop();
 		await closeDeferredRuns();
 		await durableSessions.close();

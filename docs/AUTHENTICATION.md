@@ -79,7 +79,7 @@ PostgreSQL stores account, tenant, ownership, and occurrence-claim metadata plus
 - Ordered migration, automatic failover, and network-partition fencing are not implemented.
 - A job occurrence lease is not a storage lock and does not make model calls or external channel delivery exactly-once.
 
-See [DURABLE_RUNTIME.md](./DURABLE_RUNTIME.md) for the storage/recovery contract and static sharding configuration.
+See [DURABLE_RUNTIME.md](./DURABLE_RUNTIME.md) for the storage/recovery contract and sharding configuration (static map or dynamic worker registry).
 
 ## Tests
 

@@ -6,9 +6,21 @@ import type { TenantContext } from "./store.js";
 import { DEFAULT_MAX_BODY_BYTES, json } from "../server/http-helpers.js";
 import { logger } from "../logger.js";
 
+import type { WorkerMemberSet } from "./worker-registry.js";
+
 export interface DurableShardConfig {
 	localShardId: string;
-	targets: Readonly<Record<string, string>>;
+	/** Membership is resolved per request: static mode answers a fixed map,
+	 * registry mode answers a TTL-cached PostgreSQL view. `active` members
+	 * participate in tenant hashing; `endpoints` additionally covers draining
+	 * members so in-flight hint-following stays resolvable. */
+	getMembers(): Promise<WorkerMemberSet>;
+}
+
+/** Static membership for the classic env-configured shard map. */
+export function staticDurableShardConfig(localShardId: string, targets: Readonly<Record<string, string>>): DurableShardConfig {
+	const members: WorkerMemberSet = { active: targets, endpoints: targets };
+	return { localShardId, getMembers: () => Promise.resolve(members) };
 }
 
 const FORWARDED_HEADER = "x-inno-durable-forwarded";
@@ -30,7 +42,8 @@ const SHARD_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export function resolveDurableShardId(env: NodeJS.ProcessEnv): string {
 	const shard = env.INNO_DURABLE_SHARD_ID?.trim();
 	if (shard) return shard;
-	if (env.INNO_DURABLE_SHARD_URLS?.trim() || env.INNO_DURABLE_SHARD_URL_TEMPLATE?.trim()) {
+	if (env.INNO_DURABLE_SHARD_URLS?.trim() || env.INNO_DURABLE_SHARD_URL_TEMPLATE?.trim()
+		|| env.INNO_DURABLE_SHARD_REGISTRY?.trim()) {
 		return env.HOSTNAME?.trim() ?? "";
 	}
 	return "";
@@ -118,14 +131,28 @@ export function readDurableShardConfig(env: NodeJS.ProcessEnv): DurableShardConf
 		}
 	}
 	if (!targets[localShardId]) throw new Error(`Local durable shard ${localShardId} is missing from the durable shard URL map`);
-	return { localShardId, targets };
+	return staticDurableShardConfig(localShardId, targets);
 }
 
-export function selectDurableShard(tenantId: string, config: DurableShardConfig): string {
-	const shardIds = Object.keys(config.targets).sort();
-	if (shardIds.length === 0) throw new Error("No durable shards configured");
-	const digest = createHash("sha256").update(`tenant\0${tenantId}`).digest();
-	return shardIds[Number(digest.readUInt32BE(0) % shardIds.length)];
+/**
+ * Rendezvous (highest random weight) hashing over the active member ids: the
+ * tenant's shard is the member maximising sha256(tenant‖shard). Unlike modular
+ * hashing, adding a member remaps only ~1/N of tenants and removing one only
+ * remaps the dead member's tenants — the property dynamic membership needs.
+ * Deterministic across workers as long as they see the same member list.
+ */
+export function selectDurableShard(tenantId: string, activeShardIds: readonly string[]): string {
+	if (activeShardIds.length === 0) throw new Error("No durable shards configured");
+	let best = "";
+	let bestDigest = "";
+	for (const shardId of activeShardIds) {
+		const digest = createHash("sha256").update(`tenant\0${tenantId}\0${shardId}`).digest("hex");
+		if (!best || digest > bestDigest) {
+			best = shardId;
+			bestDigest = digest;
+		}
+	}
+	return best;
 }
 
 /** Resolve a session id carried in the request URL, mirroring the session-scoped
@@ -255,15 +282,24 @@ export async function forwardDurableTenantRequest(
 	// state is not routed by lease.
 	const resolved = typeof hint === "string" ? { owner: hint, affinity: null } : hint;
 	const preferred = (resolved?.owner ?? resolved?.affinity) ?? null;
-	const targetShard = preferred && config.targets[preferred]
-		? preferred
-		: selectDurableShard(tenant.tenantId, config);
+	const members = await config.getMembers();
+	const activeIds = Object.keys(members.active);
+	let targetShard: string;
+	if (preferred && members.endpoints[preferred]) {
+		targetShard = preferred;
+	} else if (activeIds.length > 0) {
+		targetShard = selectDurableShard(tenant.tenantId, activeIds);
+	} else {
+		// No membership information at all (registry unreadable and no snapshot):
+		// serve locally rather than fail — the advisory lock keeps this safe.
+		return req;
+	}
 	if (targetShard === config.localShardId) return req;
 	if (req.headers[FORWARDED_HEADER]) {
 		json(res, 503, { error: "Durable shard forwarding loop detected", code: "durable_shard_loop" });
 		return null;
 	}
-	const target = new URL(req.url ?? "/", config.targets[targetShard]);
+	const target = new URL(req.url ?? "/", members.endpoints[targetShard]);
 	const transportRequest = target.protocol === "https:" ? httpsRequest : httpRequest;
 	const headers = { ...req.headers, host: target.host, [FORWARDED_HEADER]: "1" };
 	res.setHeader("x-inno-durable-shard", targetShard);
