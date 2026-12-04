@@ -324,6 +324,11 @@ export class DurableSessionRuntime {
 				// already exists sees newly registered tools, refreshed skills and instructions.
 				await rootConversation.configure(agentConfig, BACKGROUND_CONTEXT);
 				const inspection = await harness.inspect(BACKGROUND_CONTEXT);
+				if (inspection.tasks.length > 0 || inspection.submissions.length > 0) {
+					// Incomplete work at open time means the previous owner died
+					// mid-turn — the runtime is about to resume it.
+					logger.info({ storagePath: options.storagePath, pendingTasks: inspection.tasks.length, pendingSubmissions: inspection.submissions.length }, "durable session reopened with interrupted work; resuming");
+				}
 				if (inspection.tasks.length === 0 && inspection.submissions.length === 0) {
 					const retentionMs = Math.max(0, options.recoveryRetentionMs ?? DURABLE_RECOVERY_RECORD_RETENTION_MS);
 					const completedBefore = Date.now() - retentionMs;

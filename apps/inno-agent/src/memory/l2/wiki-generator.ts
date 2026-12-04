@@ -814,6 +814,13 @@ export async function generateRichWikiPages(
 			}
 		}
 
+		logger.info({
+			source: basename(entry.rawPath),
+			created: unique(created).length,
+			updated: unique(updated).length,
+			reviews,
+			warnings: warnings.length,
+		}, "wiki archive generation completed");
 		return {
 			created: unique(created),
 			updated: unique(updated),

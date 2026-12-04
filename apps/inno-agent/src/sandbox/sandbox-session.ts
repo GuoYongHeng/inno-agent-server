@@ -116,10 +116,12 @@ export class SandboxManager {
 					});
 					incCounter("inno_sandbox_created_total");
 					if (knownSandboxId) logger.warn({ sessionId: input.sessionId, lostSandboxId: knownSandboxId }, "sandbox no longer exists; created a new one");
+					else logger.info({ sessionId: input.sessionId, tenantId: input.tenantId }, "sandbox created for session");
 					knownSandboxId = backend.id;
 					await input.persistSandboxId(backend.id);
 				} else {
 					incCounter("inno_sandbox_resumed_total");
+					logger.debug({ sessionId: input.sessionId, sandboxId: backend.id }, "reconnected to existing sandbox");
 				}
 				const workspaceSync = new WorkspaceSync(backend, hostWorkspace, SANDBOX_WORKSPACE_ROOT, syncStateStore(input.stateKv, `sandbox-sync:${input.sessionId}`));
 				// A new sandbox is empty whatever the manifest says.

@@ -124,6 +124,7 @@ export class WorkspaceReplica {
 		mkdirSync(dir, { recursive: true });
 		// A freshly adopted workspace is empty locally — pull its replica before
 		// callers write, so remote files aren't "missing" from the next push.
+		logger.info({ workspaceId, tenantId: context.tenantId }, "workspace adopted locally; restoring files from the object-store replica");
 		await this.pull(context, workspaceId, dir, options);
 		return meta;
 	}
@@ -231,6 +232,9 @@ export class WorkspaceReplica {
 		await this.store.syncWorkspaceFiles(context, workspaceId, upserts, deletes);
 		this.saveState(context, workspaceId, state);
 		incCounter("inno_workspace_replica_uploaded_total", report.uploaded);
+		if (report.uploaded > 0 || report.deleted > 0) {
+			logger.debug({ workspaceId, tenantId: context.tenantId, uploaded: report.uploaded, deleted: report.deleted }, "workspace replica pushed");
+		}
 		return report;
 	}
 
@@ -342,6 +346,9 @@ export class WorkspaceReplica {
 		}
 		this.saveState(context, workspaceId, state);
 		incCounter("inno_workspace_replica_downloaded_total", report.downloaded);
+		if (report.downloaded > 0) {
+			logger.info({ workspaceId, tenantId: context.tenantId, downloaded: report.downloaded, skipped: report.skipped }, "workspace replica restored onto this worker");
+		}
 		return report;
 	}
 }

@@ -170,14 +170,15 @@ export class TenantStore {
 		const client = await this.pool.connect();
 		try {
 			return await withTenantTransaction(client, async () => {
-				const tenant = await client.query<{ id: string }>(
+				const tenant = await client.query<{ id: string; inserted: boolean }>(
 					`INSERT INTO tenants (id, owner_user_id)
 					 VALUES ($1, $2)
 					 ON CONFLICT (owner_user_id) DO UPDATE SET owner_user_id = EXCLUDED.owner_user_id
-					 RETURNING id`,
+					 RETURNING id, (xmax = 0) AS inserted`,
 					[randomUUID(), userId],
 				);
 				const tenantId = tenant.rows[0].id;
+				if (tenant.rows[0].inserted) logger.info({ tenantId, userId }, "personal tenant provisioned for a new user");
 				await client.query(
 					`INSERT INTO tenant_memberships (tenant_id, user_id, role)
 					 VALUES ($1, $2, 'owner') ON CONFLICT (user_id) DO NOTHING`,

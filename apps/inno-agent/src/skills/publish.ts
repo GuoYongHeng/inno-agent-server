@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 import type { ObjectStore } from "../object-store/object-store.js";
 import { sha256Hex } from "../object-store/object-store.js";
 import type { SkillCatalogStore } from "./catalog-store.js";
+import { logger } from "../logger.js";
 import {
 	skillFileKey,
 	skillManifestKey,
@@ -112,6 +113,7 @@ export async function publishSkillFromDir(options: PublishSkillOptions): Promise
 	if (existing?.version === version && existing.objectPrefix === objectPrefix) {
 		const manifestKey = skillManifestKey({ objectPrefix });
 		if (await options.objects.head(manifestKey)) {
+			logger.debug({ skillId, version }, "skill publish skipped: content unchanged");
 			return {
 				skillId,
 				version,
@@ -153,6 +155,7 @@ export async function publishSkillFromDir(options: PublishSkillOptions): Promise
 		source: options.source ?? "publish",
 		...(options.ownerTenantId ? { ownerTenantId: options.ownerTenantId } : {}),
 	});
+	logger.info({ skillId, version, fileCount: entries.length, ownerTenantId: options.ownerTenantId ?? null, source: options.source ?? "publish" }, "skill published to catalog");
 
 	return {
 		skillId,

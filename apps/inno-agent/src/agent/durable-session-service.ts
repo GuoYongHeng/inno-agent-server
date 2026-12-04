@@ -916,8 +916,10 @@ export class DurableSessionService {
 				} finally {
 					if (entry.storageLease) {
 						if (entry.storageLease.heartbeat) clearInterval(entry.storageLease.heartbeat);
-						await this.options.tenantStore?.releaseDurableStorage(entry.storageLease.sessionId, entry.storageLease.epoch)
-							.catch((error) => logger.warn({ err: error, sessionId: entry.storageLease!.sessionId }, "failed to release durable storage lease"));
+						const lease = entry.storageLease;
+						await this.options.tenantStore?.releaseDurableStorage(lease.sessionId, lease.epoch)
+							.then(() => logger.debug({ sessionId: lease.sessionId, epoch: lease.epoch }, "durable storage lease released"))
+							.catch((error) => logger.warn({ err: error, sessionId: lease.sessionId }, "failed to release durable storage lease"));
 					}
 					await entry.storageLock?.release();
 				}
@@ -972,9 +974,11 @@ export class DurableSessionService {
 							if (epoch === null) {
 								await storageLock.release().catch(() => undefined);
 								incCounter("inno_advisory_lock_busy_total");
+								logger.warn({ sessionId: id, workerId }, "durable storage lease claim rejected: leased to another worker");
 								throw new DurableSessionBusyError("Durable session is leased to another worker");
 							}
 							storageLease = { sessionId: id, workerId, epoch };
+							logger.info({ sessionId: id, workerId, epoch, takeover: false }, "durable storage lease claimed");
 						} else {
 							// The previous owner may be dead (SIGKILL) or paused (SIGSTOP):
 							// its advisory lock lingers but an expired lease can be taken
@@ -983,11 +987,15 @@ export class DurableSessionService {
 							if (epoch === null) {
 								observeMs("inno_advisory_lock_acquire_ms", performance.now() - lockStarted);
 								incCounter("inno_advisory_lock_busy_total");
+								logger.debug({ sessionId: id, workerId }, "durable storage lease claim rejected: owned by a live worker");
 								throw new DurableSessionBusyError("Durable session is owned by another worker");
 							}
 							storageLease = { sessionId: id, workerId, epoch };
 							storageLock = await this.options.tenantStore.acquireDurableStorageLock(tenant, id) ?? undefined;
 							if (storageLock) incCounter("inno_advisory_lock_acquired_total");
+							// No advisory lock was free at first attempt: the previous owner
+							// died or stalled and its lease expired — this is a takeover.
+							logger.info({ sessionId: id, workerId, epoch, takeover: true }, "durable storage lease taken over from a dead or stalled worker");
 						}
 						observeMs("inno_advisory_lock_acquire_ms", performance.now() - lockStarted);
 					}
@@ -1165,6 +1173,7 @@ export class DurableSessionService {
 								if (renewed) return;
 								incCounter("inno_durable_lease_lost_total");
 								if (this.runtimes.get(key) !== openedEntry) return;
+								logger.warn({ sessionId: lease.sessionId, workerId: lease.workerId, epoch: lease.epoch }, "durable storage lease lost: another worker claimed the session; closing local runtime");
 								this.runtimes.delete(key);
 								void this.closeRuntimeEntry(openedEntry).catch((error) => {
 									logger.error({ err: error, sessionId: lease.sessionId }, "failed to close runtime after durable storage lease loss");
@@ -1177,6 +1186,7 @@ export class DurableSessionService {
 				opened.storageLock?.onLost(() => {
 					incCounter("inno_advisory_lock_lost_total");
 					if (this.runtimes.get(key) !== openedEntry) return;
+					logger.warn({ sessionId: id }, "durable storage advisory lock lost: database connection dropped or lock stolen; closing local runtime");
 					this.runtimes.delete(key);
 					void this.closeRuntimeEntry(openedEntry).catch((error) => {
 						logger.error({ err: error, sessionId: id }, "failed to close runtime after durable storage lock loss");

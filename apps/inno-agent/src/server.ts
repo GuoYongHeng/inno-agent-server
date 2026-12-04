@@ -305,6 +305,12 @@ async function ensureBootstrapped(): Promise<void> {
 		config = loadConfig(paths.configPath);
 		applyProviderProxyBypass(config);
 		getSandboxManager(); // fail fast on a sandbox config that cannot work
+		logger.info({
+			configPath: paths.configPath,
+			providers: Object.keys(config.providers ?? {}),
+			defaultProvider: config.defaultProvider,
+			defaultModel: config.defaultModel,
+		}, "[inno-server] config loaded");
 
 		// ---- data directories ----
 		ensureDir(paths.skillsDir);
@@ -1497,6 +1503,7 @@ const gracefulShutdown = createGracefulShutdownHandler({
 	server,
 	exit: (code) => process.exit(code),
 	onClose: async () => {
+		logger.info("[inno-server] graceful shutdown started");
 		// Deregister first: the worker stops receiving new tenant assignments
 		// (draining) and then disappears from membership before sessions close,
 		// so peers converge on the shrunk member list as early as possible.
@@ -1506,12 +1513,12 @@ const gracefulShutdown = createGracefulShutdownHandler({
 		await durableSessions.close();
 		await tenantChannelManager?.close();
 		await auth.close();
+		logger.info("[inno-server] graceful shutdown complete");
 	},
 });
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);
 
 server.listen(port, listenConfig.host, () => {
-	console.log(`[inno-server] listening on http://${listenConfig.host}:${port}`);
-	console.log(`[inno-server] config: ${paths.configPath}`);
+	logger.info({ host: listenConfig.host, port, configPath: paths.configPath }, "[inno-server] listening");
 });

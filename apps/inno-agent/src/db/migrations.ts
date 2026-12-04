@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import { logger } from "../logger.js";
 
 /**
  * One numbered, append-only schema step. Versions are applied in ascending
@@ -65,8 +66,11 @@ export async function runMigrations(pool: Pool, migrations: readonly Migration[]
 				await client.query("ROLLBACK");
 				throw new Error(`Migration ${migration.version} (${migration.name}) failed: ${err instanceof Error ? err.message : String(err)}`);
 			}
+			logger.info({ version: migration.version, name: migration.name }, "schema migration applied");
 			applied.push({ version: migration.version, name: migration.name });
 		}
+		if (applied.length === 0) logger.debug("schema migrations up to date");
+		else logger.info({ count: applied.length, latest: applied[applied.length - 1]!.version }, "schema migrations complete");
 		return applied;
 	} finally {
 		try { await client.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]); } catch { /* connection already gone */ }

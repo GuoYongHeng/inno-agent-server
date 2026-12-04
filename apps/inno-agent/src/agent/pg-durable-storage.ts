@@ -30,6 +30,7 @@ import {
 	type TaskRecord,
 } from "@earendil-works/pi-durable";
 import type { Pool, QueryResult } from "pg";
+import { logger } from "../logger.js";
 
 /**
  * PostgreSQL `Storage` for pi-durable (H4): one session's records live in the
@@ -240,6 +241,7 @@ export class PgDurableStorage implements Storage {
 				[this.sessionId, candidate, ...lease.params],
 			);
 			if (meta.rowCount !== 1) {
+				logger.warn({ sessionId: this.sessionId, leaseEpoch: this.leaseEpoch }, "fenced write rejected: stale owner attempted a commit");
 				throw new DurableStorageFencedError(this.sessionId);
 			}
 			const committedSeq = Number(meta.rows[0]!.committed_seq) as Seq;
@@ -266,7 +268,10 @@ export class PgDurableStorage implements Storage {
 			 RETURNING next_id - 1 AS minted`,
 			[this.sessionId, ...lease.params],
 		));
-		if (result.rowCount !== 1) throw new DurableStorageFencedError(this.sessionId);
+		if (result.rowCount !== 1) {
+			logger.warn({ sessionId: this.sessionId, leaseEpoch: this.leaseEpoch }, "fenced write rejected: stale owner attempted an id mint");
+			throw new DurableStorageFencedError(this.sessionId);
+		}
 		const minted = Number(result.rows[0]!.minted);
 		if (!Number.isSafeInteger(minted)) throw new Error("ID space is exhausted");
 		return minted as unknown as I;
