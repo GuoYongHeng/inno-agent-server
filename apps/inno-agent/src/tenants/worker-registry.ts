@@ -176,6 +176,7 @@ export class WorkerRegistry {
 			);
 			if ((drained.rowCount ?? 0) > 0) {
 				await this.notify();
+				logger.info({ workerId: this.workerId, drainMs: drainDeadlineMs }, "worker draining: leaving the hash ring, endpoint stays resolvable");
 				if (drainDeadlineMs > 0) {
 					await new Promise((resolve) => setTimeout(resolve, drainDeadlineMs));
 				}

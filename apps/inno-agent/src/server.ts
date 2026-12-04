@@ -130,6 +130,16 @@ if (registryIdentity) {
 		localShardId: registryIdentity.workerId,
 		getMembers: () => resolver.getMembers(),
 	};
+	logger.info({
+		mode: "registry",
+		workerId: registryIdentity.workerId,
+		endpoint: registryIdentity.endpoint,
+		heartbeatMs: registryIdentity.heartbeatMs,
+		leaseTtlMs: registryIdentity.leaseTtlMs,
+		drainMs: registryIdentity.drainMs,
+	}, "durable sharding enabled");
+} else if (durableShardConfig) {
+	logger.info({ mode: "static", workerId: durableShardConfig.localShardId }, "durable sharding enabled");
 }
 
 // Config is loaded on first API request, not at startup.

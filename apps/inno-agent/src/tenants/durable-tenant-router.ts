@@ -315,7 +315,10 @@ export async function forwardDurableTenantRequest(
 		});
 		upstream.on("error", (error) => {
 			if (!responded && sessionId) {
+				// Session-scoped fallback: the requester will serve locally and
+				// may claim the lease — operationally this is the takeover moment.
 				res.removeHeader("x-inno-durable-shard");
+				logger.warn({ err: error, tenantId: tenant.tenantId, targetShard, sessionId }, "shard owner unreachable; falling back to local service (possible takeover)");
 				resolveForward("unavailable");
 				return;
 			}
