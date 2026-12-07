@@ -81,8 +81,6 @@ services:
         condition: service_completed_successfully
       minio-init:
         condition: service_completed_successfully
-    volumes:
-      - inno-agent-config:/etc/inno-agent
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s

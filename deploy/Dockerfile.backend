@@ -63,6 +63,8 @@ COPY skills/ /app/skills/
 # Preset workspace templates are baked next to the package (default
 # `<codeDir>/presets`; override with `presets.dir` in config.json).
 COPY apps/inno-agent/presets/ /app/apps/inno-agent/presets/
+# Bake default config from repo root into the image as /etc/inno-agent/config.json.
+COPY config.example.json /etc/inno-agent/config.json
 
 EXPOSE 3000
 

@@ -1,17 +1,16 @@
 {
 	"defaultProvider": "innospark",
-	"defaultModel": "claude-sonnet-4-6",
+	"defaultModel": "deepseek-flash",
 	"providers": {
 		"innospark": {
-			"baseUrl": "https://api.innospark.cn",
-			"api": "anthropic-messages",
-			"apiKey": "replace-me",
+			"baseUrl": "https://api.deepseek.com",
+			"apiKey": "sk-1dc68159xxxxxxxde803295",
 			"authHeader": false,
 			"bypassProxy": false,
 			"models": [
 				{
-					"id": "claude-sonnet-4-6",
-					"name": "Claude Sonnet 4.6 via InnoSpark",
+					"id": "deepseek-flash",
+					"name": "deepseek-flash",
 					"reasoning": true,
 					"input": [
 						"text",
