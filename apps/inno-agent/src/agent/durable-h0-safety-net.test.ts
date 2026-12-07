@@ -12,6 +12,7 @@ import { createDurableMemoryRegistrations } from "./durable-memory.js";
 import { FileSessionCatalog } from "./session-catalog.js";
 import { setRequestTenant } from "../tenants/http.js";
 import type { TenantContext, TenantStore } from "../tenants/store.js";
+import { MemoryObjectStore } from "../object-store/index.js";
 import type { Pool } from "pg";
 
 /**
@@ -54,6 +55,7 @@ function makeService(base: string): DurableSessionService {
 		resolveWorkspaceDir: () => base,
 		pgCatalog: new FileSessionCatalog(() => join(durableRoot(base), "sessions.json")),
 		recoveryPool: fakePool,
+		objectStore: new MemoryObjectStore(),
 		tenantStore,
 	});
 	services.push(service);

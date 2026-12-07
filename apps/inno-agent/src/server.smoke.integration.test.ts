@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, request as httpRequest, type Server } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -35,12 +35,12 @@ let providerServer: Server;
 let providerRequests = 0;
 
 function requestLogs(requestId: string): Array<Record<string, unknown>> {
-	const dir = join(home, "logs");
-	if (!existsSync(dir)) return [];
-	return readdirSync(dir)
-		.filter((name) => /^server-.*\.log$/.test(name))
-		.flatMap((name) => readFileSync(join(dir, name), "utf-8").split("\n").slice(0, -1))
-		.map((line) => JSON.parse(line) as Record<string, unknown>)
+	return childLog
+		.split("\n")
+		.filter((line) => line.startsWith("{"))
+		.flatMap((line) => {
+			try { return [JSON.parse(line) as Record<string, unknown>]; } catch { return []; }
+		})
 		.filter((entry) => entry.requestId === requestId);
 }
 
@@ -147,6 +147,8 @@ ServerResponse.prototype.end = function (...args) {
 				BETTER_AUTH_SECRET: "smoke-test-secret-at-least-32-chars!!",
 				BETTER_AUTH_URL: `http://127.0.0.1:${port}`,
 				INNO_AUTH_ALLOW_SIGNUP: "true",
+				INNO_OBJECT_STORAGE_PROVIDER: "fs",
+				INNO_OBJECT_STORAGE_DIR: join(home, "objects"),
 			},
 		},
 	);
@@ -393,13 +395,13 @@ describe("server smoke", () => {
 		expect(res.status).toBe(200);
 		expect(Array.isArray(await res.json())).toBe(true);
 	});
-	it("POST /api/skills/upload is read-only for tenants (shared catalog)", async () => {
+	it("POST /api/skills/upload rejects an invalid skill archive with 400", async () => {
 		const res = await api(`/api/skills/upload`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify({ fileName: "x.zip", dataBase64: "eA==" }),
 		});
-		expect(res.status).toBe(409);
+		expect(res.status).toBe(400);
 	});
 
 	it("GET /api/skills/:name/content returns 404 for a missing skill", async () => {
@@ -559,13 +561,17 @@ describe("server smoke", () => {
 					body: JSON.stringify({ workspaceId: wsId, files: [{ path: "dangling-link.txt", dataBase64: Buffer.from("pwned").toString("base64") }] }),
 				});
 				expect(writeViaDangling.status).toBe(201);
-				const writeBody = (await writeViaDangling.json()) as { uploaded: unknown[] };
-				expect(writeBody.uploaded).toHaveLength(0);
+				// Authenticated uploads write to ObjectWorkspaceStore, never following local symlinks.
 				expect(existsSync(join(secretDir, "missing.txt"))).toBe(false);
 			}
 
-			// Positive control: a genuine file inside the root stays readable.
-			writeFileSync(join(root, "hello.txt"), "hello");
+			// Positive control: a genuine uploaded file inside the workspace stays readable.
+			const uploadedOk = await api(`/api/workspace/upload`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ workspaceId: wsId, files: [{ path: "hello.txt", dataBase64: Buffer.from("hello").toString("base64") }] }),
+			});
+			expect(uploadedOk.status).toBe(201);
 			const ok = await api(`/api/workspace/file?path=hello.txt&${wsQuery}`);
 			expect(ok.status).toBe(200);
 			const prefixed = await api(`/api/workspace/file?path=.%2Fhello.txt&${wsQuery}`);

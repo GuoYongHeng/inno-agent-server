@@ -13,6 +13,7 @@ import { ChannelRegistry } from "../channels/channel.js";
 import { setRequestTenant } from "../tenants/http.js";
 import { resolveRequestTenantDataRoot } from "../tenants/paths.js";
 import { FileSessionCatalog } from "./session-catalog.js";
+import { MemoryObjectStore } from "../object-store/index.js";
 import type { Pool } from "pg";
 import type { DurableStorageLock, TenantContext, TenantStore } from "../tenants/store.js";
 import { metricsSnapshot, resetMetricsForTests } from "../utils/metrics.js";
@@ -116,6 +117,7 @@ describe("DurableSessionService", () => {
 		const service = new DurableSessionService({
 			pgCatalog: catalogFor(base),
 			recoveryPool: fakePool,
+			objectStore: new MemoryObjectStore(),
 			dataDir: base,
 			getLocalConfig: () => localConfig,
 			enabled: true,
@@ -605,6 +607,7 @@ describe("DurableSessionService", () => {
 		const service = new DurableSessionService({
 			pgCatalog: catalogFor(base),
 			recoveryPool: fakePool,
+			objectStore: new MemoryObjectStore(),
 			dataDir: base,
 			getLocalConfig: () => config("local"),
 			enabled: true,

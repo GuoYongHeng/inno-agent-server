@@ -131,6 +131,8 @@ async function startServer(): Promise<void> {
 			DATABASE_URL: postgres.databaseUrl,
 			BETTER_AUTH_SECRET: SECRET,
 			BETTER_AUTH_URL: origin,
+			INNO_OBJECT_STORAGE_PROVIDER: "fs",
+			INNO_OBJECT_STORAGE_DIR: join(home, "objects"),
 		},
 		stdio: ["ignore", "pipe", "pipe"],
 	});
@@ -893,18 +895,19 @@ describe("settings and model credential isolation", () => {
 		expect(providerRequests.find((request) => request.body.includes("tenant-a-side-question"))?.authorization).toBe("Bearer integration-test-secret");
 		expect(providerRequests.find((request) => request.body.includes("tenant-b-side-question"))?.authorization).toBe("Bearer integration-test-secret");
 
-		for (const [path, body] of [
-			["/api/settings/content-hub", { token: "must-not-be-shared" }],
-			["/api/settings/github", { token: "must-not-be-shared" }],
-		] as const) {
-			const response = await api(cookieA, path, { method: "PUT", body: JSON.stringify(body) });
-			expect(response.status, path).toBe(409);
-		}
-		expect((await api(cookieA, "/api/skills")).status).toBe(200);
-		expect((await api(cookieA, "/api/skills/reload", { method: "POST" })).status).toBe(409);
-		expect((await api(cookieA, "/api/skills/upload", {
-			method: "POST", body: JSON.stringify({ fileName: "tenant.md", dataBase64: Buffer.from("---\nname: tenant\n---\n").toString("base64") }),
+		expect((await api(cookieA, "/api/settings/content-hub", {
+			method: "PUT", body: JSON.stringify({ token: "must-not-be-shared" }),
+		})).status).toBe(404);
+		expect((await api(cookieA, "/api/settings/github", {
+			method: "PUT", body: JSON.stringify({ token: "must-not-be-shared" }),
 		})).status).toBe(409);
+		expect((await api(cookieA, "/api/skills")).status).toBe(200);
+		expect((await api(cookieA, "/api/skills/reload", { method: "POST" })).status).toBe(200);
+		// Tenant-owned skill upload is isolated to the uploader.
+		expect((await api(cookieA, "/api/skills/upload", {
+			method: "POST", body: JSON.stringify({ fileName: "tenant-skill.md", dataBase64: Buffer.from("---\nname: tenant-skill\ndescription: private\n---\nbody").toString("base64") }),
+		})).status).toBe(201);
+		expect((await api(cookieB, "/api/skills/tenant-skill/content")).status).toBe(404);
 
 		expect((await api(cookieB, "/api/settings/providers/shared", { method: "DELETE" })).status).toBe(404);
 		expect((await (await api(cookieA, "/api/settings")).json() as { defaultModel: string }).defaultModel).toBe("tenant-model");
@@ -2032,6 +2035,8 @@ describe("workspace read routes in authenticated mode", () => {
 				DATABASE_URL: postgres.databaseUrl,
 				BETTER_AUTH_SECRET: SECRET,
 				BETTER_AUTH_URL: childOrigin,
+				INNO_OBJECT_STORAGE_PROVIDER: "fs",
+				INNO_OBJECT_STORAGE_DIR: join(providerHome, "objects"),
 				...env,
 			},
 			stdio: ["ignore", "pipe", "pipe"],

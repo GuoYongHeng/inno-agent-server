@@ -115,9 +115,10 @@ export async function handleDurableSessionResourceRoutes(
 	}
 	if (matchRoute("GET", method, url, "/api/sessions/:id")) {
 		try {
-			const detail = await ctx.service.snapshot(req, id);
+			const [detail, record] = await Promise.all([ctx.service.snapshot(req, id), ctx.service.get(req, id)]);
 			json(res, 200, {
 				...detail.summary,
+				...(record?.workspaceId ? { workspaceId: record.workspaceId } : {}),
 				messages: detail.messages,
 				messageCount: detail.messages.length,
 				sessionRevision: detail.revision,

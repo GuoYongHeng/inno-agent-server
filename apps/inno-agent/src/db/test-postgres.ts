@@ -41,6 +41,17 @@ export async function startTemporaryPostgres(): Promise<TemporaryPostgres> {
 			return {
 				databaseUrl: databaseUrl.toString(),
 				async close() {
+					// Give recently ended pg.Pool sockets a moment to finish TCP close so
+					// DROP DATABASE ... WITH (FORCE) does not race them with FATAL 57P01.
+					const deadline = Date.now() + 500;
+					while (Date.now() < deadline) {
+						const active = await admin.query<{ count: string }>(
+							"SELECT count(*)::text AS count FROM pg_stat_activity WHERE datname = $1",
+							[databaseName],
+						);
+						if (Number(active.rows[0]?.count ?? 0) === 0) break;
+						await new Promise((resolve) => setTimeout(resolve, 25));
+					}
 					await admin.query(`DROP DATABASE ${databaseName} WITH (FORCE)`);
 					await admin.end();
 				},

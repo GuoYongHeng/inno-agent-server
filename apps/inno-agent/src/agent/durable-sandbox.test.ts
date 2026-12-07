@@ -11,6 +11,7 @@ import { SandboxManager, SANDBOX_WORKSPACE_ROOT } from "../sandbox/sandbox-sessi
 import { runWithoutTenantContext } from "../tenants/current.js";
 import { setRequestTenant } from "../tenants/http.js";
 import type { TenantContext, TenantStore } from "../tenants/store.js";
+import { MemoryObjectStore } from "../object-store/index.js";
 import type { Pool } from "pg";
 import { resolveRequestTenantDataRoot } from "../tenants/paths.js";
 import { DurableSessionService } from "./durable-session-service.js";
@@ -66,6 +67,7 @@ function setup(approval: "always" | "never", responses: ReturnType<typeof fauxAs
 		getSandboxManager: () => manager,
 		pgCatalog: new FileSessionCatalog((r) => join(resolveRequestTenantDataRoot(r, base), "durable", "sessions.json")),
 		recoveryPool: fakePool,
+		objectStore: new MemoryObjectStore(),
 		tenantStore,
 		openRuntime: async ({ openStorage: _pg, ...options }) => {
 			instructions.push(options.instructions ?? "");
