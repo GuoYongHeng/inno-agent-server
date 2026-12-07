@@ -112,7 +112,7 @@ export interface InnoSettings {
 	serverManaged?: { providers?: boolean; tavily?: boolean; channelCredentials?: boolean };
 	/** True when the server has E2B_API_KEY in its environment. */
 	sandboxEnvKey?: boolean;
-	memory?: { l2Enabled: boolean; l3Enabled: boolean };
+	memory?: { l1Enabled: boolean; l2Enabled: boolean; l3Enabled: boolean };
 	smartInput?: SmartInputSettings;
 	ui?: { theme: string; mathSingleDollar: boolean };
 }

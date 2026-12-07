@@ -622,6 +622,33 @@ CREATE TABLE IF NOT EXISTS worker_registry (
 	lease_expires_at timestamptz NOT NULL
 );
 ` },
+	// L1 learner memory (profile snapshot + append-only learning events).
+	// Scoped per tenant; replaces local profile.json + events.jsonl so workers
+	// stay stateless and concurrent edits serialize via row-level locks.
+	{ version: 22, name: "l1_learner", sql: `
+CREATE TABLE IF NOT EXISTS l1_profiles (
+	tenant_id text PRIMARY KEY REFERENCES tenants (id) ON DELETE CASCADE,
+	profile jsonb NOT NULL,
+	version integer NOT NULL DEFAULT 0,
+	updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS l1_events (
+	id bigserial PRIMARY KEY,
+	tenant_id text NOT NULL REFERENCES tenants (id) ON DELETE CASCADE,
+	event_id text NOT NULL,
+	dedupe_key text,
+	event jsonb NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS l1_events_tenant_dedupe_uidx
+	ON l1_events (tenant_id, dedupe_key)
+	WHERE dedupe_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS l1_events_tenant_id_idx
+	ON l1_events (tenant_id, id DESC);
+` },
 ];
 
 /** Every migration's SQL in order, for `auth:migrate --print`. */

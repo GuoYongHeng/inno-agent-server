@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readManifest } from "../memory/l2/manifest-store.js";
-import { createDurableMemoryRegistrations, createDurableMemoryTools } from "./durable-memory.js";
+import { loadEvents, loadProfile } from "../memory/learner/profile-store.js";
+import { buildDurableInstructions, createDurableMemoryRegistrations, createDurableMemoryTools } from "./durable-memory.js";
 
 const roots: string[] = [];
 
@@ -82,5 +83,30 @@ describe("durable memory tools", () => {
 		expect(calls).toEqual([{ query: "机器学习", exclude: "durable-current" }]);
 		expect(result.output[0].text).toContain("之前的机器学习计划");
 		expect(result.details).toEqual({ results: 1 });
+	});
+
+	it("registers replay-safe L1 tools and injects onboarding/context when learnerDataDir is set", async () => {
+		const base = root();
+		const learnerDataDir = join(base, "learner");
+		const tools = createDurableMemoryRegistrations({
+			...options(base, "durable-l1"),
+			learnerDataDir,
+			l1Enabled: true,
+		});
+		expect(tools.map((t) => t.name)).toContain("record_learning_event");
+		expect(tools.map((t) => t.name)).toContain("assess_learning_prerequisites");
+		expect(tools.every((t) => t.replay === "safe")).toBe(true);
+
+		const emptyInstructions = await buildDurableInstructions("BASE", { learnerDataDir, l1Enabled: true });
+		expect(emptyInstructions).toContain("新手引导");
+		const disabledInstructions = await buildDurableInstructions("BASE", { learnerDataDir, l1Enabled: false });
+		expect(disabledInstructions).toBe("BASE");
+
+		const recordTool = tools.find((t) => t.name === "record_learning_event")!;
+		const params = { event_type: "goal_declared", context: {}, payload: { goal: "学 Rust" } };
+		await executeTool(recordTool, "call-ev-1", params);
+		await executeTool(recordTool, "call-ev-1", params);
+		expect(await loadEvents(learnerDataDir)).toHaveLength(1);
+		expect((await loadProfile(learnerDataDir)).goals).toHaveLength(1);
 	});
 });

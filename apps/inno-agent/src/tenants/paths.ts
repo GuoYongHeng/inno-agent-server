@@ -4,8 +4,9 @@ import { requireRequestTenant } from "./http.js";
 import { getCurrentTenant } from "./current.js";
 
 /**
- * Virtual namespace for tenant-scoped storage keys: a tenant's L2 wiki, L3
- * index and durable sessions are identified as `<root>/tenants/<id>/<domain>`.
+ * Virtual namespace for tenant-scoped storage keys: a tenant's L1 learner
+ * profile, L2 wiki, L3 index and durable sessions are identified as
+ * `<root>/tenants/<id>/<domain>`.
  * It is never created and nothing is stored under it — the data lives in
  * PostgreSQL and object storage. The root is absolute and not writable, so an
  * accidental local write fails loudly instead of silently landing on disk.
@@ -22,7 +23,7 @@ export function resolveRequestTenantDataRoot(req: IncomingMessage, dataDir: stri
 export function resolveTenantDataDir(
 	req: IncomingMessage,
 	dataDir: string,
-	domain: "l2" | "l3",
+	domain: "learner" | "l2" | "l3",
 ): string {
 	const tenant = requireRequestTenant(req);
 	return tenant ? join(dataDir, "tenants", tenant.tenantId, domain) : join(dataDir, domain);
@@ -35,7 +36,7 @@ export function resolveCurrentTenantDataRoot(dataDir: string): string {
 
 export function resolveCurrentTenantDataDir(
 	dataDir: string,
-	domain: "l2" | "l3" | "runs",
+	domain: "learner" | "l2" | "l3" | "runs",
 ): string {
 	const tenant = getCurrentTenant();
 	return tenant ? join(dataDir, "tenants", tenant.tenantId, domain) : join(dataDir, domain);
