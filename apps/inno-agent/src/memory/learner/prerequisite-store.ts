@@ -1,3 +1,4 @@
+import { logger } from "../../logger.js";
 import { l2Store, type L2Target } from "../l2/l2-backend.js";
 import type { ConfidenceLevel } from "../l2/types.js";
 import { parseFrontmatter } from "../l2/wiki-maintainer.js";
@@ -53,5 +54,6 @@ export async function loadPrerequisiteEdges(
 			});
 		}
 	}
+	logger.debug({ targetConceptId, scannedPages: paths.length, edges: edges.length }, "L1 prerequisite edges loaded from L2");
 	return edges;
 }

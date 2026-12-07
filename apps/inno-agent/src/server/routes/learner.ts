@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { logger } from "../../logger.js";
 import { loadProfile, mutateProfile } from "../../memory/learner/profile-store.js";
 import type {
 	KnowledgeState,
@@ -67,6 +68,7 @@ export async function handleLearnerRoutes(
 			return { save: true, result: current };
 		});
 		json(res, 200, profile);
+		logger.info({ action: "patch_profile", version: profile.version }, "L1 learner profile updated via HTTP");
 		return true;
 	}
 
@@ -86,6 +88,7 @@ export async function handleLearnerRoutes(
 			current.goals = [goal, ...current.goals];
 			return { save: true, result: goal };
 		});
+		logger.info({ action: "create_goal", goalId: goal.goal_id }, "L1 learner goal created via HTTP");
 		json(res, 201, goal);
 		return true;
 	}
@@ -114,6 +117,7 @@ export async function handleLearnerRoutes(
 			json(res, 404, { error: "Goal not found" });
 			return true;
 		}
+		logger.info({ action: "patch_goal", goalId: goalPatchMatch.goalId }, "L1 learner goal updated via HTTP");
 		json(res, 200, updated);
 		return true;
 	}
@@ -129,6 +133,7 @@ export async function handleLearnerRoutes(
 			json(res, 404, { error: "Goal not found" });
 			return true;
 		}
+		logger.info({ action: "delete_goal", goalId: goalDeleteMatch.goalId }, "L1 learner goal deleted via HTTP");
 		json(res, 200, { deleted: true });
 		return true;
 	}
@@ -156,6 +161,7 @@ export async function handleLearnerRoutes(
 			json(res, 404, { error: "Concept not found" });
 			return true;
 		}
+		logger.info({ action: "patch_knowledge", conceptId: knowledgePatchMatch.conceptId }, "L1 learner knowledge state updated via HTTP");
 		json(res, 200, updated);
 		return true;
 	}
@@ -180,6 +186,7 @@ export async function handleLearnerRoutes(
 			json(res, 404, { error: "Misconception not found" });
 			return true;
 		}
+		logger.info({ action: "patch_misconception", misconceptionId: misconceptionPatchMatch.miscId }, "L1 learner misconception updated via HTTP");
 		json(res, 200, updated);
 		return true;
 	}

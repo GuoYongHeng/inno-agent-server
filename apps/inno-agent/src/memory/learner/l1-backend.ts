@@ -75,10 +75,16 @@ export function setL1BackendResolver(fn: L1BackendResolver | null): void {
 
 export function l1BackendFor(learnerDataDir: string): L1Backend {
 	const key = resolve(learnerDataDir);
+	if (resolver) {
+		const resolved = resolver(key);
+		if (!resolved) {
+			throw new Error(`L1 backend resolver could not map tenant path: ${key}`);
+		}
+		return resolved;
+	}
 	let backend = backends.get(key);
 	if (backend) return backend;
-	backend = resolver?.(key) ?? undefined!;
-	if (!backend) backend = new FileL1Backend(key);
+	backend = new FileL1Backend(key);
 	backends.set(key, backend);
 	return backend;
 }

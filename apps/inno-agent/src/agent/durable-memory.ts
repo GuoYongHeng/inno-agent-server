@@ -5,6 +5,7 @@ import { isProfileEmpty, loadProfile, loadRecentEvents } from "../memory/learner
 import { createL2Tools } from "../memory/l2/l2-tools.js";
 import type { WorkspaceFileAccess } from "../workspace/workspace-files.js";
 import { createL3Tools, type ScopedL3Memory } from "../memory/l3/l3-tools.js";
+import { logger } from "../logger.js";
 import { ONBOARDING_GUIDE } from "./system-prompt.js";
 
 export interface DurableMemoryToolOptions {
@@ -42,9 +43,17 @@ export async function buildDurableInstructions(
 		loadRecentEvents(options.learnerDataDir, 8),
 	]);
 	const sections = [baseInstructions];
-	if (isProfileEmpty(profile)) sections.push(ONBOARDING_GUIDE);
+	const empty = isProfileEmpty(profile);
+	if (empty) sections.push(ONBOARDING_GUIDE);
 	const context = buildContextPack(profile, recentEvents);
 	sections.push(formatContextPackForPrompt(context));
+	logger.debug({
+		profileVersion: profile.version,
+		empty,
+		recentEvents: recentEvents.length,
+		goals: profile.goals.length,
+		concepts: profile.knowledge_states.length,
+	}, "L1 learner context injected into durable instructions");
 	return sections.join("\n\n");
 }
 

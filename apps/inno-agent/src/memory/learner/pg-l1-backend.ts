@@ -8,6 +8,7 @@
  */
 
 import type { Pool, PoolClient } from "pg";
+import { logger } from "../../logger.js";
 import { withTenantTransaction } from "../../tenants/schema.js";
 import { applyLearningEventToProfile } from "./auto-profile.js";
 import type { IdempotentLearningEventResult, IdempotentProfileResult, L1Backend } from "./l1-backend.js";
@@ -48,12 +49,16 @@ export class PgL1Backend implements L1Backend {
 	/** Ensure the tenant's profile row exists and lock it for this transaction. */
 	private async lockProfileRow(client: PoolClient): Promise<LearnerProfile> {
 		const fallback = createDefaultProfile();
-		await client.query(
+		const inserted = await client.query<{ tenant_id: string }>(
 			`INSERT INTO l1_profiles (tenant_id, profile, version)
 			 VALUES ($1, $2::jsonb, $3)
-			 ON CONFLICT (tenant_id) DO NOTHING`,
+			 ON CONFLICT (tenant_id) DO NOTHING
+			 RETURNING tenant_id`,
 			[this.tenantId, toJsonb(fallback), fallback.version],
 		);
+		if (inserted.rowCount === 1) {
+			logger.info({ tenantId: this.tenantId }, "L1 learner profile initialized in PostgreSQL");
+		}
 		const row = await client.query<{ profile: LearnerProfile }>(
 			"SELECT profile FROM l1_profiles WHERE tenant_id = $1 FOR UPDATE",
 			[this.tenantId],
@@ -115,7 +120,10 @@ export class PgL1Backend implements L1Backend {
 		return this.runTx(async (client) => {
 			const profile = await this.lockProfileRow(client);
 			const { save, result } = await mutate(profile);
-			if (save) await this.persistProfileTx(client, profile);
+			if (save) {
+				await this.persistProfileTx(client, profile);
+				logger.debug({ tenantId: this.tenantId, version: profile.version }, "L1 learner profile mutated");
+			}
 			return result;
 		});
 	}
@@ -151,10 +159,19 @@ export class PgL1Backend implements L1Backend {
 		return this.runTx(async (client) => {
 			const profile = await this.lockProfileRow(client);
 			const recorded = await this.insertEventTx(client, event);
-			if (!recorded) return profile;
-			if (applyLearningEventToProfile(profile, event)) {
-				await this.persistProfileTx(client, profile);
+			if (!recorded) {
+				logger.debug({ tenantId: this.tenantId, eventId: event.event_id, dedupeKey: event.dedupe_key }, "L1 learning event skipped as duplicate");
+				return profile;
 			}
+			const updated = applyLearningEventToProfile(profile, event);
+			if (updated) await this.persistProfileTx(client, profile);
+			logger.debug({
+				tenantId: this.tenantId,
+				eventId: event.event_id,
+				eventType: event.event_type,
+				profileUpdated: updated,
+				version: profile.version,
+			}, "L1 learning event recorded");
 			return profile;
 		});
 	}
@@ -178,6 +195,12 @@ export class PgL1Backend implements L1Backend {
 			const existing = existingRow.rows[0]?.event;
 			const persistedEvent = existing ?? event;
 			if (profile.applied_operation_ids?.includes(operationId)) {
+				logger.info({
+					tenantId: this.tenantId,
+					operationId,
+					eventId: persistedEvent.event_id,
+					version: profile.version,
+				}, "L1 durable learning event replay deduplicated");
 				return { profile, event: persistedEvent, duplicate: true };
 			}
 			if (!existing) await this.insertEventTx(client, event);
@@ -185,6 +208,13 @@ export class PgL1Backend implements L1Backend {
 			const value = await apply(profile, persistedEvent, allEvents);
 			profile.applied_operation_ids = [...(profile.applied_operation_ids ?? []), operationId];
 			await this.persistProfileTx(client, profile);
+			logger.info({
+				tenantId: this.tenantId,
+				operationId,
+				eventId: persistedEvent.event_id,
+				eventType: persistedEvent.event_type,
+				version: profile.version,
+			}, "L1 learning event persisted and applied");
 			return { profile, event: persistedEvent, value, duplicate: false };
 		});
 	}
@@ -197,10 +227,22 @@ export class PgL1Backend implements L1Backend {
 		if (!id) throw new Error("An idempotent profile mutation requires an operation ID");
 		return this.runTx(async (client) => {
 			const profile = await this.lockProfileRow(client);
-			if (profile.applied_operation_ids?.includes(id)) return { profile, duplicate: true };
+			if (profile.applied_operation_ids?.includes(id)) {
+				logger.info({
+					tenantId: this.tenantId,
+					operationId: id,
+					version: profile.version,
+				}, "L1 durable profile mutation replay deduplicated");
+				return { profile, duplicate: true };
+			}
 			await apply(profile);
 			profile.applied_operation_ids = [...(profile.applied_operation_ids ?? []), id];
 			await this.persistProfileTx(client, profile);
+			logger.info({
+				tenantId: this.tenantId,
+				operationId: id,
+				version: profile.version,
+			}, "L1 profile mutation persisted");
 			return { profile, duplicate: false };
 		});
 	}
